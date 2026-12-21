@@ -424,11 +424,12 @@
     all.forEach(function (c) { var l = ledgerOf(c.id); outstanding += Math.max(l.balance, 0); if (l.overdue > 0) { overdue += l.overdue; lateCount++; } });
     var h = '<header class="top"><h1>الزبائن</h1></header><section class="total"><p class="label">مجموع الديون والأقساط المتبقية</p><p class="sum"><span class="num">' + fmt(outstanding) + '</span><small>' + esc(cur()) + '</small></p>' +
       (overdue ? '<p class="sub" style="color:var(--debt)">المتأخر: ' + money(overdue) + ' على ' + lateCount + ' زبون</p>' : '<p class="sub">لا توجد أقساط متأخرة</p>') + '</section>';
-    h += '<div class="seg" style="margin-bottom:8px"><button class="' + (S.custFilter === 'all' ? 'on' : '') + '" data-act="cust-filter" data-v="all">الكل</button><button class="' + (S.custFilter === 'late' ? 'on' : '') + '" data-act="cust-filter" data-v="late">المتأخرون</button></div>';
+    h += '<div class="seg" style="margin-bottom:8px"><button class="' + (S.custFilter === 'all' ? 'on' : '') + '" data-act="cust-filter" data-v="all">الكل</button><button class="' + (S.custFilter === 'late' ? 'on' : '') + '" data-act="cust-filter" data-v="late">المتأخرون' + (lateCount ? ' (' + lateCount + ')' : '') + '</button></div>';
     h += '<div class="tools"><input class="f" id="cust-search" type="search" placeholder="ابحث بالاسم أو الهاتف" aria-label="بحث" value="' + esc(S.search) + '"><button class="btn primary" data-act="new-customer">زبون جديد</button></div><div id="cust-list">' + custList() + '</div>';
     return h;
   }
   function custList() {
+    if (S.custFilter === 'late' && activeCustomers().length) return lateList();
     var q = S.search.trim();
     var list = activeCustomers().filter(function (c) { return (!q || c.name.indexOf(q) > -1 || (c.phone || '').indexOf(latin(q)) > -1) && (S.custFilter !== 'late' || ledgerOf(c.id).overdue > 0); })
       .sort(function (a, b) { return ledgerOf(b.id).balance - ledgerOf(a.id).balance; });
@@ -448,7 +449,7 @@
     var l = ledgerOf(id), wa = waLink(c.phone, reminderText(c));
     var h = '<header class="top"><a class="icon-btn" href="#customers" aria-label="رجوع">' + svg('back') + '</a><h1>' + esc(c.name) + '</h1></header>';
     h += '<section class="total"><p class="label">' + (l.credit ? 'رصيد للزبون' : 'الدين المتبقي') + '</p><p class="sum ' + (l.balance > 0 ? 'debt' : 'ok') + '"><span class="num">' + fmt(Math.abs(l.balance)) + '</span><small>' + esc(cur()) + '</small></p>' +
-      (l.overdue ? '<p class="sub" style="color:var(--debt)">متأخر عليه ' + money(l.overdue) + '</p>' : '') + (c.phone ? '<p class="sub num">' + esc(c.phone) + '</p>' : '') + (c.guarantorName || c.guarantorPhone ? '<p class="sub">الكفيل: ' + esc(c.guarantorName || 'بلا اسم') + (c.guarantorPhone ? ' <span class="num">' + esc(c.guarantorPhone) + '</span>' : '') + '</p>' : '') + '</section>';
+      (l.overdue ? '<p class="sub" style="color:var(--debt)">متأخر عليه ' + money(l.overdue) + ' منذ ' + monthsText(lateInfo(l).months) + '</p>' : '') + (c.phone ? '<p class="sub num">' + esc(c.phone) + '</p>' : '') + (c.guarantorName || c.guarantorPhone ? '<p class="sub">الكفيل: ' + esc(c.guarantorName || 'بلا اسم') + (c.guarantorPhone ? ' <span class="num">' + esc(c.guarantorPhone) + '</span>' : '') + '</p>' : '') + '</section>';
     h += '<div class="row" style="margin-bottom:12px"><button class="btn pay" data-act="new-payment" data-id="' + esc(id) + '">تسجيل تسديد</button>' +
       (wa ? '<a class="btn" target="_blank" rel="noopener" data-log="whatsapp" data-subject="' + esc('تنبيهًا إلى ' + c.name) + '" href="' + esc(wa) + '">تنبيه على واتساب</a>' : '<button class="btn quiet" data-act="edit-customer" data-id="' + esc(id) + '">أضف رقم الهاتف لواتساب</button>') +
       '<button class="btn quiet" data-act="statement" data-id="' + esc(id) + '">كشف الحساب</button></div>';
@@ -485,9 +486,37 @@
     else if (l.nextDue) { var e = l.entries.filter(function (x) { return x.rem > 0; })[0]; t += '\nالقسط التالي: ' + plain(e.rem) + ' بتاريخ ' + e.due; }
     return t + shopLine();
   }
+  /* مدة التأخير بالأشهر: عدد الأقساط المتأخرة، أو الأشهر منذ أقدم قسط متأخر أيهما أكبر */
+  function lateInfo(l) {
+    var late = l.entries.filter(function (e) { return e.overdue; });
+    if (!late.length) return null;
+    var a = late[0].due.split('/').map(Number), b = today().split('/').map(Number);
+    var m = Math.max(1, (b[0] - a[0]) * 12 + (b[1] - a[1]) - (b[2] < a[2] ? 1 : 0) + 1);
+    return { months: Math.max(late.length, m), count: late.length, since: late[0].due };
+  }
+  function monthsText(n) { return n === 1 ? 'شهر واحد' : n === 2 ? 'شهرين' : n <= 10 ? n + ' أشهر' : n + ' شهرًا'; }
+  function lateList() {
+    var q = S.search.trim();
+    var rows = activeCustomers().filter(function (c) { return ledgerOf(c.id).overdue > 0 && (!q || c.name.indexOf(q) > -1 || (c.phone || '').indexOf(latin(q)) > -1); })
+      .map(function (c) { var l = ledgerOf(c.id); return { c: c, l: l, info: lateInfo(l) }; })
+      .sort(function (a, b) { return b.info.months - a.info.months || b.l.overdue - a.l.overdue; });
+    if (!rows.length) return '<div class="empty"><strong>' + (q ? 'لا توجد نتائج' : 'لا يوجد متأخرون') + '</strong>' + (q ? 'لا يوجد زبون متأخر بهذا الوصف.' : 'كل الأقساط المستحقة مسددة.') + '</div>';
+    // مجموعات حسب مدة التأخير، الأطول تأخيرًا أولًا
+    var groups = [], cur = null;
+    rows.forEach(function (x) { if (!cur || cur.months !== x.info.months) groups.push(cur = { months: x.info.months, list: [], sum: 0 }); cur.list.push(x); cur.sum += x.l.overdue; });
+    return groups.map(function (g) {
+      return '<h3 class="late-group"><span>متأخرون ' + monthsText(g.months) + '</span><small>' + g.list.length + ' زبون · ' + money(g.sum) + '</small></h3><ul class="list">' + g.list.map(function (x) {
+        var c = x.c, l = x.l, i = x.info;
+        var remind = c.phone ? '<a class="btn small" style="flex:none" target="_blank" rel="noopener" data-log="whatsapp" data-subject="' + esc('تذكير ' + c.name) + '" href="' + esc(waLink(c.phone, lateText(c))) + '">تذكير واتساب</a>' : '';
+        return '<li><div style="display:flex;align-items:center;gap:8px"><button class="rowbtn" style="flex:1;min-width:0" data-act="open-customer" data-id="' + esc(c.id) + '"><span class="who"><b>' + esc(c.name) + '</b><small style="color:var(--debt)">متأخر ' + monthsText(i.months) + ' · ' + i.count + ' قسط · منذ <span class="num">' + esc(i.since) + '</span></small></span>' +
+          '<span class="amt debt">' + money(l.overdue) + '</span></button>' + remind + '</div></li>';
+      }).join('') + '</ul>';
+    }).join('');
+  }
   function lateText(c) {
     var l = ledgerOf(c.id);
-    return 'السلام عليكم ' + c.name + '،\nنذكّرك بأن القسط الشهري لم يُسدَّد بعد.\nالمتأخر: ' + plain(l.overdue) + '\nالمتبقي على حسابك: ' + plain(Math.max(l.balance, 0)) + shopLine();
+    var i = lateInfo(l);
+    return 'السلام عليكم ' + c.name + '،\nنذكّرك بأن القسط الشهري لم يُسدَّد بعد' + (i ? '، والتأخير ' + monthsText(i.months) : '') + '.\nالمتأخر: ' + plain(l.overdue) + '\nالمتبقي على حسابك: ' + plain(Math.max(l.balance, 0)) + shopLine();
   }
   function saleText(s) {
     var t = 'السلام عليكم ' + (s.customerName || '') + '،\nفاتورة بتاريخ ' + s.date + '\n' + s.lines.map(function (l) { return withKind(l.name, s) + ' × ' + l.qty + ': ' + plain(Core.int(l.qty * l.price)); }).join('\n') + '\nالمجموع: ' + plain(s.total);
@@ -1201,10 +1230,15 @@
       h += '<section class="section"><h2>استيراد الديون القديمة من Excel</h2><p class="hint">نزّل النموذج، واملأ فيه زبائنك وديونهم المتبقية، ثم ارفعه هنا. تظهر لك معاينة قبل الحفظ.</p><div class="row" style="margin-top:8px"><button class="btn quiet small" data-act="import-template">تنزيل نموذج Excel</button><label class="btn small" for="import-file" style="margin:0">رفع الملف المملوء</label><input type="file" id="import-file" accept=".xlsx,.csv" hidden></div></section>';
       h += '<section class="section"><h2>بيانات المحل والفاتورة</h2><form id="f-settings" class="stack"><div><label for="s-shop">اسم المحل</label><input class="f" id="s-shop" maxlength="60" value="' + esc(s.shopName) + '"></div><div class="two"><div><label for="s-phone">هاتف المحل</label><input class="f" id="s-phone" dir="ltr" maxlength="30" value="' + esc(s.shopPhone) + '"></div><div><label for="s-cur">العملة</label><input class="f" id="s-cur" maxlength="12" value="' + esc(s.currency) + '"></div></div><div><label for="s-foot">نص أسفل الفاتورة</label><input class="f" id="s-foot" maxlength="120" value="' + esc(s.footer) + '"></div><div><label for="s-paper">عرض ورق الطابعة</label><select class="f" id="s-paper"><option value="80"' + (s.paper !== '58' && s.paper !== 'a4' ? ' selected' : '') + '>حرارية 80 ملم</option><option value="58"' + (s.paper === '58' ? ' selected' : '') + '>حرارية 58 ملم</option><option value="a4"' + (s.paper === 'a4' ? ' selected' : '') + '>عادية A4</option></select></div><div class="two"><div><label for="s-pct">نسبة زيادة القسط العامة %</label><input class="f" id="s-pct" inputmode="decimal" value="' + esc((s.installment || {}).pct || 0) + '"></div><div><label for="s-base">تُحسب على</label><select class="f" id="s-base"><option value="price"' + ((s.installment || {}).base !== 'profit' ? ' selected' : '') + '>سعر الجهاز</option><option value="profit"' + ((s.installment || {}).base === 'profit' ? ' selected' : '') + '>الربح</option></select></div></div><fieldset style="border:0;padding:0;margin:0"><legend style="font-weight:500;font-size:14.5px;padding:0;margin-bottom:4px">الخصم</legend><label class="check"><input type="checkbox" id="s-disc-on"' + (discRules().enabled ? ' checked' : '') + '>السماح بالخصم في الفواتير</label><div class="two"><div><label for="s-disc-max">أقصى خصم للموظف (مبلغ)</label><input class="f" id="s-disc-max" inputmode="numeric" value="' + esc(discRules().staffMax || '') + '"></div><div><label for="s-disc-pct">أو نسبة من الفاتورة %</label><input class="f" id="s-disc-pct" inputmode="decimal" value="' + esc(discRules().staffPct || '') + '"></div></div><p class="hint">اتركهما فارغين ليبقى الخصم لك وحدك. إلغاء الخصم يخفيه عن الجميع.</p></fieldset><div><label for="s-limit">أوقف تسجيل الموظف بعد كم يوم بلا اتصال (0 بلا إيقاف)</label><input class="f" id="s-limit" inputmode="numeric" value="' + esc(Math.round((Number(s.offlineLimit) || 0) / 24 * 10) / 10) + '"></div><button class="btn primary">حفظ البيانات</button></form></section>';
       h += '<section class="section"><h2>إشعارات هاتفك على تيليجرام</h2>';
-      if (tg.linked) h += '<p>تعمل على البوت <span class="num">@' + esc(tg.bot) + '</span>. يصلك فيها كل بيع وتسديد، وتقرير يومي الساعة 9 مساءً، وفي يوم 10 من كل شهر الساعة 10 صباحًا تقرير شهري شامل وقائمة المتأخرين مع رابط تذكير واتساب لكل زبون.</p><div class="row" style="margin-top:8px"><button class="btn quiet small" data-act="tg-test">إرسال رسالة تجربة</button></div>' + (s.failedNotices ? '<p class="notice" style="margin-top:8px">' + s.failedNotices + ' رسالة لم تصل.</p>' : '');
+      if (tg.linked) h += '<p>تعمل على البوت <span class="num">@' + esc(tg.bot) + '</span>. يصلك فيها كل بيع وتسديد، وتقرير يومي PDF بعد منتصف الليل، وفي يوم 10 من كل شهر الساعة 10 صباحًا تقرير شهري شامل وقائمة المتأخرين مع رابط تذكير واتساب لكل زبون، وفي 10 كانون الثاني تقرير سنوي شامل.</p><div class="row" style="margin-top:8px"><button class="btn quiet small" data-act="tg-test">إرسال رسالة تجربة</button></div>' + (s.failedNotices ? '<p class="notice" style="margin-top:8px">' + s.failedNotices + ' رسالة لم تصل.</p>' : '');
       else if (tg.hasToken) h += '<p>البوت المحفوظ: <span class="num">@' + esc(tg.bot) + '</span>. اضغط «فتح تيليجرام» ثم Start، ثم عد واضغط «تأكيد الربط».</p><div class="row" style="margin-top:8px"><a class="btn small" target="_blank" rel="noopener" href="' + esc(tg.link) + '">فتح تيليجرام</a><button class="btn quiet small" data-act="tg-check">تأكيد الربط</button></div><p class="hint" style="margin-top:8px">إذا لم يظهر زر Start: انسخ رمز الربط وأرسله إلى البوت كرسالة عادية، ثم اضغط «تأكيد الربط».</p><div class="row" style="margin-top:6px"><span class="num" dir="ltr" style="user-select:all">' + esc((tg.link || '').split('start=')[1] || '') + '</span><button class="btn quiet small" data-act="tg-copy">نسخ رمز الربط</button></div>';
       h += '<form id="f-bot" class="stack" style="margin-top:10px"><div><label for="s-bot">' + (tg.hasToken ? 'تغيير رمز البوت' : 'رمز البوت من BotFather') + '</label><input class="f" id="s-bot" dir="ltr" autocomplete="off" spellcheck="false" placeholder="123456789:AA..."></div><button class="btn quiet">حفظ الرمز</button></form></section>';
       h += '<section class="section"><h2>النسخ الاحتياطي على Google Drive</h2><p>' + (bk.last ? 'آخر نسخة: <span class="num">' + esc(bk.last) + '</span>' : 'لم تؤخذ أي نسخة بعد.') + ' تؤخذ نسخة تلقائيًا كل ليلة، ويُحتفظ بآخر 30 نسخة.</p>' + (bk.error ? '<p class="notice bad" style="margin-top:8px">فشلت آخر نسخة: ' + esc(bk.error) + '</p>' : '') + '<div class="row" style="margin-top:8px"><button class="btn quiet small" data-act="backup">أخذ نسخة الآن</button>' + (bk.folderUrl ? '<a class="btn quiet small" target="_blank" rel="noopener" href="' + esc(bk.folderUrl) + '">فتح المجلد</a>' : '') + (s.sheetUrl ? '<a class="btn quiet small" target="_blank" rel="noopener" href="' + esc(s.sheetUrl) + '">فتح جدول البيانات</a>' : '') + '</div></section>';
+      var cs = Core.values(S.base.sales).filter(function (x) { return x.cancelled; }).length, cp = Core.values(S.base.payments).filter(function (x) { return x.cancelled; }).length;
+      h += '<section class="section"><h2>حذف الفواتير الملغاة</h2><p class="hint">لصاحب المحل فقط. يحذف نهائيًا من الدفتر كل فاتورة وتسديد ملغى، بعد أخذ نسخة احتياطية تلقائيًا. لا يغيّر أي رصيد أو مخزون.</p>' +
+        '<p style="margin-top:6px">الملغاة الآن: <b class="num">' + cs + '</b> فاتورة و<b class="num">' + cp + '</b> تسديد.</p>' +
+        (cs || cp ? (S.purgeAsk ? '<p class="notice bad" style="margin-top:8px">سيُحذف ' + cs + ' فاتورة و' + cp + ' تسديد نهائيًا. تبقى نسخة منها في النسخة الاحتياطية فقط.</p><div class="row" style="margin-top:8px"><button class="btn small" style="background:var(--debt);color:#fff" data-act="purge-yes">تأكيد الحذف النهائي</button><button class="btn quiet small" data-act="purge-no">تراجع</button></div>'
+          : '<div class="row" style="margin-top:8px"><button class="btn quiet small" data-act="purge-ask">حذف الفواتير الملغاة</button></div>') : '') + '</section>';
     }
     h += '<section class="section"><h2>حسابي</h2><p>' + esc(S.me.name) + ' (<span class="num">' + esc(S.me.username) + '</span>)</p><div class="row" style="margin-top:8px"><button class="btn quiet small" data-act="password">تغيير كلمة المرور</button><button class="btn quiet small" data-act="logout">تسجيل الخروج</button></div></section>';
     return h;
@@ -1310,6 +1344,13 @@
     },
     'tg-copy': function () { var l = (S.settings.telegram || {}).link || ''; copyText(l.split('start=')[1] || '', 'نُسخ رمز الربط. الصقه في محادثة البوت وأرسله.'); },
     'tg-test': function () { onlineAct(api('telegram.test'), 'أُرسلت رسالة التجربة.').catch(function () {}); },
+    'purge-ask': function () { S.purgeAsk = true; render(); },
+    'purge-no': function () { S.purgeAsk = false; render(); },
+    'purge-yes': function () {
+      if (!owner()) return;
+      S.purgeAsk = false; toast('جارٍ أخذ نسخة احتياطية ثم الحذف…');
+      onlineAct(api('purge.cancelled')).then(function (d) { toast('حُذف نهائيًا ' + d.sales + ' فاتورة و' + d.payments + ' تسديد ملغى.'); render(); }).catch(function () { render(); });
+    },
     backup: function () { toast('جارٍ أخذ النسخة…'); onlineAct(api('backup.now'), 'أُخذت النسخة الاحتياطية.').catch(function () {}); },
     password: function () { S.sheet = { kind: 'password' }; render(); },
     logout: function () {
